@@ -116,6 +116,7 @@ class Application:
         self.str = ""
         self.word = " "
         self.current_symbol = "Empty"
+        self.current_confidence = 0
         self.photo = "Empty"
         self.video_loop()
 
@@ -159,7 +160,10 @@ class Application:
             self.panel2.imgtk = imgtk
             self.panel2.config(image = imgtk)
 
-            self.panel3.config(text = self.current_symbol, font = ("Courier", 30))
+            self.panel3.config(
+                text=f"{self.current_symbol} ({self.current_confidence:.1%})",
+                font=("Courier", 30),
+                )
 
             self.panel4.config(text = self.word, font = ("Courier", 30))
 
@@ -265,11 +269,11 @@ class Application:
 
             if(prediction1[0][0] == 'S'):
 
-                self.current_symbol = prediction1[0][0]
+                self.current_symbol, self.current_confidence = prediction1[0]
 
             else:
 
-                self.current_symbol = prediction[0][0]
+                self.current_symbol, self.current_confidence = prediction[0]
         
         if(self.current_symbol == 'blank'):
 
