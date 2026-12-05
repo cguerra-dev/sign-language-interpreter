@@ -10,7 +10,8 @@ import operator
 from string import ascii_uppercase
 
 import tkinter as tk
-from PIL import Image, ImageTk
+from tkinter import filedialog, messagebox
+from PIL import Image, ImageOps, ImageTk
 
 import enchant
 
@@ -26,6 +27,8 @@ class Application:
 
         self.hs = enchant.Dict('en_US')
         self.vs = cv2.VideoCapture(0)
+        self.image_mode = False
+        self.selecting_image = False
         self.current_image = None
         self.current_image2 = None
         self.json_file = open("Models/model_new.json", "r")
@@ -112,6 +115,12 @@ class Application:
         self.bt3 = tk.Button(self.root, command = self.action3, height = 0, width = 0)
         self.bt3.place(x = 625, y = 745)
 
+        # add button to open image from file system
+        tk.Button(self.root, text="Open Image…", command=self.open_image).place(x=690, y=70)
+        self.webcam_button = tk.Button(
+            self.root, text="Resume Webcam", command=self.resume_webcam, state=tk.DISABLED
+        )
+        self.webcam_button.place(x=690, y=110)
 
         self.str = ""
         self.word = " "
@@ -119,8 +128,90 @@ class Application:
         self.photo = "Empty"
         self.video_loop()
 
+    # functino to open a file dialog and prompt user to select an image
+    def open_image(self):
+        self.selecting_image = True
+        # open a file dialog
+        try:
+            path = filedialog.askopenfilename(
+                parent=self.root,
+                title="Choose a hand sign image",
+                filetypes=[
+                    ("Image files", ("*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp")),
+                    ("All files", "*"),
+                ],
+            )
+        finally:
+            self.selecting_image = False
+
+        # case if no image selected
+        if not path:
+            return
+
+        # case if invalid image format
+        try:
+            with Image.open(path) as image:
+                photo = ImageOps.exif_transpose(image).convert("RGBA")
+        except (OSError, ValueError, Image.DecompressionBombError):
+            messagebox.showerror(
+                "Unable to open image",
+                "Choose a readable image file, such as a JPG or PNG.",
+                parent=self.root,
+            )
+            return
+
+        # run through digital image processing techniques and predcit character
+        result = self.preprocess_image(np.array(photo))
+        self.predict(result, update_transcript=False)
+        self.image_mode = True
+
+        # if a character was predicted, add it to the current word
+        if self.current_symbol != "blank" and self.current_symbol != "Empty":
+            self.word += self.current_symbol
+            self.blank_flag = 0
+            self.show_transcript()
+
+        photo.thumbnail((300, 460))
+        self.current_image = photo
+        self.panel.imgtk = ImageTk.PhotoImage(image=self.current_image)
+        self.panel.config(image=self.panel.imgtk, anchor=tk.W)
+        self.show_prediction(result)
+        self.webcam_button.config(state=tk.NORMAL)
+
+    def resume_webcam(self):
+        for symbol in self.ct:
+            self.ct[symbol] = 0
+        self.image_mode = False
+        self.panel.config(image="", anchor=tk.CENTER)
+        self.panel2.config(image="")
+        self.panel3.config(text="")
+        self.webcam_button.config(state=tk.DISABLED)
+
+    @staticmethod
+    def preprocess_image(rgba_image):
+        # Keep the channel conversion used by the existing webcam pipeline.
+        gray = cv2.cvtColor(rgba_image, cv2.COLOR_BGR2GRAY)
+        blur = cv2.GaussianBlur(gray, (5, 5), 2)
+        threshold = cv2.adaptiveThreshold(
+            blur, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 11, 2
+        )
+        _, result = cv2.threshold(
+            threshold, 70, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
+        )
+        return result
+
+    def show_prediction(self, result):
+        self.current_image2 = Image.fromarray(result)
+        self.current_image2.thumbnail((275, 275))
+        self.panel2.imgtk = ImageTk.PhotoImage(image=self.current_image2)
+        self.panel2.config(image=self.panel2.imgtk)
+        self.panel3.config(text=self.current_symbol, font=("Courier", 30))
 
     def video_loop(self):
+        if self.image_mode or self.selecting_image:
+            self.root.after(5, self.video_loop)
+            return
+
         ok, frame = self.vs.read()
 
         if ok:
@@ -140,61 +231,45 @@ class Application:
             self.panel.imgtk = imgtk
             self.panel.config(image = imgtk)
 
-            cv2image = cv2image[y1 : y2, x1 : x2]
-
-            gray = cv2.cvtColor(cv2image, cv2.COLOR_BGR2GRAY)
-
-            blur = cv2.GaussianBlur(gray, (5, 5), 2)
-
-            th3 = cv2.adaptiveThreshold(blur, 255 ,cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 11, 2)
-
-            ret, res = cv2.threshold(th3, 70, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-            
-            self.predict(res)
-
-            self.current_image2 = Image.fromarray(res)
-
-            imgtk = ImageTk.PhotoImage(image = self.current_image2)
-
-            self.panel2.imgtk = imgtk
-            self.panel2.config(image = imgtk)
-
-            self.panel3.config(text = self.current_symbol, font = ("Courier", 30))
-
-            self.panel4.config(text = self.word, font = ("Courier", 30))
-
-            self.panel5.config(text = self.str,font = ("Courier", 30))
-
-            predicts = self.hs.suggest(self.word)
-            
-            if(len(predicts) > 1):
-
-                self.bt1.config(text = predicts[0], font = ("Courier", 20))
-
-            else:
-
-                self.bt1.config(text = "")
-
-            if(len(predicts) > 2):
-
-                self.bt2.config(text = predicts[1], font = ("Courier", 20))
-
-            else:
-
-                self.bt2.config(text = "")
-
-            if(len(predicts) > 3):
-
-                self.bt3.config(text = predicts[2], font = ("Courier", 20))
-
-            else:
-
-                self.bt3.config(text = "")
-
+            result = self.preprocess_image(cv2image[y1:y2, x1:x2])
+            self.predict(result)
+            self.show_prediction(result)
+            self.show_transcript()
 
         self.root.after(5, self.video_loop)
 
-    def predict(self, test_image):
+    def show_transcript(self):
+        self.panel4.config(text = self.word, font = ("Courier", 30))
+
+        self.panel5.config(text = self.str,font = ("Courier", 30))
+
+        predicts = self.hs.suggest(self.word)
+
+        if(len(predicts) > 1):
+
+            self.bt1.config(text = predicts[0], font = ("Courier", 20))
+
+        else:
+
+            self.bt1.config(text = "")
+
+        if(len(predicts) > 2):
+
+            self.bt2.config(text = predicts[1], font = ("Courier", 20))
+
+        else:
+
+            self.bt2.config(text = "")
+
+        if(len(predicts) > 3):
+
+            self.bt3.config(text = predicts[2], font = ("Courier", 20))
+
+        else:
+
+            self.bt3.config(text = "")
+
+    def predict(self, test_image, *, update_transcript=True):
 
         test_image = cv2.resize(test_image, (128, 128))
 
@@ -271,6 +346,9 @@ class Application:
 
                 self.current_symbol = prediction[0][0]
         
+        if not update_transcript:
+            return
+
         if(self.current_symbol == 'blank'):
 
             for i in ascii_uppercase:
@@ -333,6 +411,7 @@ class Application:
             self.str += " "
 
             self.str += predicts[0]
+            self.show_transcript()
 
     def action2(self):
 
@@ -342,6 +421,7 @@ class Application:
             self.word = ""
             self.str += " "
             self.str += predicts[1]
+            self.show_transcript()
 
     def action3(self):
 
@@ -351,6 +431,7 @@ class Application:
             self.word = ""
             self.str += " "
             self.str += predicts[2]
+            self.show_transcript()
 
     def action4(self):
 
